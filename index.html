@@ -114,6 +114,8 @@ footer a { color: inherit; padding: 8px 6px; }
     #screen { border-width: 3px; width: calc(240px * var(--scale) + 6px); height: calc(280px * var(--scale) + 6px); }
     button { font-size: 12px; }
     footer a { padding: 3px 4px; }
+    #controls { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+    #browse-prev, #browse-next { grid-column: span 4; }
 }
 dialog {
     max-width: calc(100% - 24px);
@@ -129,6 +131,24 @@ dialog::backdrop { background: rgb(52 67 79 / 55%); }
 dialog p { font-size: 14px; line-height: 1.5; }
 dialog .actions { display: flex; gap: 8px; }
 dialog .actions button { flex: 1; }
+#feedback-dialog { overflow-y: auto; overscroll-behavior: contain; }
+#feedback-dialog, #feedback-dialog * { touch-action: pan-y; }
+#feedback-dialog textarea, #feedback-dialog input, #feedback-dialog select { user-select: text; -webkit-user-select: text; font: inherit; font-size: 16px; }
+#feedback-dialog textarea, #feedback-dialog select { width: 100%; padding: 8px; border: 1px solid #c9bba3; border-radius: 8px; background: white; color: inherit; }
+#feedback-dialog textarea { resize: vertical; min-height: 92px; }
+#feedback-dialog label { display: block; margin: 10px 0 4px; font-size: 14px; font-weight: 650; }
+#feedback-context { font-size: 12px; overflow-wrap: anywhere; margin: 8px 0; }
+#feedback-list { list-style: none; margin: 8px 0; padding: 0; }
+#feedback-list li { border-top: 1px solid #c9bba3; padding: 8px 0; }
+#feedback-list p { overflow-wrap: anywhere; white-space: pre-wrap; margin: 5px 0; }
+#feedback-list small { display: block; overflow-wrap: anywhere; }
+#feedback-list .actions { margin-top: 6px; }
+#feedback-badge { background: #34434f; color: white; border-radius: 12px; padding: 2px 6px; font-size: 11px; }
+#feedback-notice, #feedback-status { font-size: 12px; margin: 8px 0; }
+#feedback-count { font-size: 12px; text-align: right; }
+#feedback-actions { position: sticky; bottom: -16px; background: #fffcf4; padding: 8px 0 4px; }
+#feedback-dialog h3 { font-size: 15px; margin: 14px 0 6px; }
+#info-dialog code { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 </style>
 </head>
 <body>
@@ -151,8 +171,9 @@ dialog .actions button { flex: 1; }
         <button id="browse" aria-pressed="false" disabled>콘텐츠 둘러보기</button>
         <button id="reset" disabled>처음부터 하기</button>
         <button id="sensor" aria-pressed="false" disabled>기울이기 센서 켜기</button>
+        <button id="feedback" disabled>코멘트 <span id="feedback-badge">0</span></button>
     </div>
-    <footer><span>web 0.1.0</span><a href="THIRD_PARTY_NOTICES.txt" id="info">정보</a></footer>
+    <footer><span id="version">web 0.1.1</span><a href="THIRD_PARTY_NOTICES.txt" id="info">정보</a></footer>
 </main>
 <dialog id="confirm-reset" aria-labelledby="confirm-title">
     <strong id="confirm-title">처음부터 할까요?</strong>
@@ -162,6 +183,29 @@ dialog .actions button { flex: 1; }
         <button id="reset-confirm">처음부터 하기</button>
     </div>
 </dialog>
+<dialog id="info-dialog" aria-labelledby="info-title">
+    <strong id="info-title">정보</strong>
+    <p>web 0.1.1</p><p>커밋 <code id="build-commit">0decc5d0ef21e03719377023cc4a89f2d4935384</code></p>
+    <p><a href="THIRD_PARTY_NOTICES.txt">라이선스 정보</a></p>
+    <div class="actions"><button id="info-close">닫기</button></div>
+</dialog>
+<dialog id="feedback-dialog" aria-labelledby="feedback-title">
+    <strong id="feedback-title">코멘트</strong>
+    <div id="feedback-context"></div>
+    <label for="feedback-type">종류</label>
+    <select id="feedback-type"><option>문장</option><option>그림</option><option>버튼·조작</option><option>버그</option><option>아이디어</option></select>
+    <label for="feedback-text">내용</label>
+    <textarea id="feedback-text" maxlength="500" rows="3"></textarea>
+    <div id="feedback-count">0 / 500</div>
+    <p id="feedback-notice">아이 이름·사진·사는 곳 같은 개인정보는 쓰지 마세요.</p>
+    <div class="actions"><button id="feedback-save">추가</button><button id="feedback-cancel-edit" hidden>편집 취소</button></div>
+    <h3>코멘트 목록</h3>
+    <ul id="feedback-list"></ul>
+    <p id="feedback-status" role="status" aria-live="polite"></p>
+    <textarea id="feedback-copy" readonly hidden aria-label="복사할 이슈 본문"></textarea>
+    <button id="feedback-manual" hidden>복사한 본문으로 열기</button>
+    <div class="actions" id="feedback-actions"><button id="feedback-apply">적용하기</button><button id="feedback-close">닫기</button></div>
+</dialog>
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
@@ -170,6 +214,7 @@ const status = byId('status');
 const controls = byId('controls');
 const queued = [];
 let ready = false;
+let frameContext = { screen: '', ids: '', stage: '' };
 let failed = false;
 let currentDevice = 0;
 let devicePending = false;
@@ -201,6 +246,7 @@ function updateDeviceControls() {
     const blocked = browsing || devicePending || browsePending || !ready || failed;
     for (const id of ['device-a', 'device-b', 'reset']) byId(id).disabled = blocked;
     byId('browse').disabled = devicePending || browsePending || !ready || failed;
+    byId('feedback').disabled = devicePending || browsePending || !ready || failed;
 }
 
 function acknowledgeDevice(index) {
@@ -288,7 +334,8 @@ var Module = {
     },
     onAbort(reason) { fatal('기기를 다시 열어 주세요', reason); },
     kidpetBrowseStatus: updateBrowse,
-    kidpetDeviceStatus: acknowledgeDevice
+    kidpetDeviceStatus: acknowledgeDevice,
+    kidpetContext(screen, ids, stage) { frameContext = { screen, ids, stage }; }
 };
 
 const commands = { left: 0, right: 1, shake: 2, power: 8, 'power-long': 9, hour: 5, day: 6 };
@@ -372,7 +419,9 @@ for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
     }, { passive: false, capture: true });
 }
 for (const type of ['contextmenu', 'selectstart', 'dragstart', 'gesturestart', 'gesturechange', 'gestureend', 'dblclick']) {
-    document.addEventListener(type, event => event.preventDefault(), { passive: false, capture: true });
+    document.addEventListener(type, event => {
+        if (!event.target.closest?.('#feedback-dialog, #info-dialog')) event.preventDefault();
+    }, { passive: false, capture: true });
 }
 
 let lastShake = -Infinity;
@@ -422,6 +471,189 @@ sensorButton.addEventListener('click', async () => {
         sensorButton.textContent = '센서 사용 불가 · 버튼으로 조작';
     }
 });
+
+const infoDialog = byId('info-dialog');
+byId('info').addEventListener('click', event => { event.preventDefault(); infoDialog.showModal(); });
+byId('info-close').addEventListener('click', () => infoDialog.close());
+
+const feedbackDialog = byId('feedback-dialog');
+const feedbackText = byId('feedback-text');
+const feedbackType = byId('feedback-type');
+const feedbackStatus = byId('feedback-status');
+const feedbackCopy = byId('feedback-copy');
+const feedbackKey = 'kidpet-feedback-v1';
+const retention = 7 * 24 * 60 * 60 * 1000;
+const issueEndpoint = 'https://github.com/ssoe94/kids-ai-pet/issues/new';
+let comments = [];
+let contextAtOpen;
+let editing = null;
+let sending = false;
+let manualItems = [];
+function clearManual() {
+    manualItems = [];
+    feedbackCopy.hidden = true;
+    byId('feedback-manual').hidden = true;
+}
+function persistComments(next) {
+    try {
+        localStorage.setItem(feedbackKey, JSON.stringify(next));
+        comments = next;
+        clearManual();
+        return true;
+    } catch {
+        feedbackStatus.textContent = '코멘트를 저장하지 못했어요. 저장 공간을 확인해 주세요.';
+        return false;
+    }
+}
+function loadComments() {
+    try {
+        const stored = JSON.parse(localStorage.getItem(feedbackKey) || '[]');
+        if (!Array.isArray(stored)) throw new Error('invalid comments');
+        comments = stored.filter(comment => !comment.sentAt || Date.now() - comment.sentAt < retention);
+        if (comments.length !== stored.length) persistComments(comments);
+    } catch {
+        feedbackStatus.textContent = '저장된 코멘트를 불러오지 못했어요.';
+    }
+}
+function showContext(context) {
+    byId('feedback-context').textContent = [context.screen, context.ids || '문장 ID 없음', context.stage,
+        '기기 ' + context.device, context.version, context.time].join(' · ');
+}
+function resetFeedbackEditor() {
+    editing = null;
+    feedbackText.value = '';
+    feedbackType.selectedIndex = 0;
+    byId('feedback-save').textContent = '추가';
+    byId('feedback-cancel-edit').hidden = true;
+    showContext(contextAtOpen);
+    updateCount();
+}
+function updateCount() { byId('feedback-count').textContent = feedbackText.value.length + ' / 500'; }
+function renderComments() {
+    const pending = comments.filter(comment => !comment.sentAt).length;
+    byId('feedback-badge').textContent = pending;
+    byId('feedback-apply').disabled = !pending || sending;
+    const list = byId('feedback-list');
+    list.replaceChildren();
+    if (!comments.length) {
+        const empty = document.createElement('li');
+        empty.textContent = '아직 코멘트가 없어요.';
+        list.append(empty);
+    }
+    for (const comment of comments) {
+        const row = document.createElement('li');
+        const title = document.createElement('small');
+        title.textContent = comment.type + ' · ' + comment.context.screen + ' · 기기 ' + comment.context.device + (comment.sentAt ? ' · 보냄' : ' · 보내기 전');
+        const content = document.createElement('p');
+        content.textContent = comment.text;
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        function action(label, handler) {
+            const button = document.createElement('button');
+            button.textContent = label;
+            button.disabled = sending;
+            button.addEventListener('click', handler);
+            actions.append(button);
+        }
+        if (comment.sentAt) action('다시 보내기', () => sendComments([comment]));
+        else action('고치기', () => {
+            editing = comment.id;
+            feedbackType.value = comment.type;
+            feedbackText.value = comment.text;
+            showContext(comment.context);
+            byId('feedback-save').textContent = '저장';
+            byId('feedback-cancel-edit').hidden = false;
+            updateCount();
+            feedbackText.focus();
+        });
+        action('지우기', () => {
+            if (persistComments(comments.filter(item => item.id !== comment.id))) {
+                if (editing === comment.id) resetFeedbackEditor();
+                renderComments();
+            }
+        });
+        row.append(title, content, actions);
+        list.append(row);
+    }
+}
+byId('feedback').addEventListener('click', () => {
+    contextAtOpen = { ...frameContext, device: currentDevice === 0 ? 'A' : 'B',
+        version: byId('version').textContent, time: new Date().toISOString() };
+    feedbackStatus.textContent = '';
+    clearManual();
+    loadComments();
+    resetFeedbackEditor();
+    renderComments();
+    feedbackDialog.showModal();
+});
+feedbackText.addEventListener('input', updateCount);
+byId('feedback-cancel-edit').addEventListener('click', resetFeedbackEditor);
+byId('feedback-save').addEventListener('click', () => {
+    const value = feedbackText.value.trim();
+    if (!value || value.length > 500) { feedbackStatus.textContent = '내용을 1~500자로 입력해 주세요.'; return; }
+    const existing = comments.find(comment => comment.id === editing);
+    const next = existing ? comments.map(comment => comment.id === editing ? { ...comment, type: feedbackType.value, text: value } : comment) :
+        [...comments, { id: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2), type: feedbackType.value, text: value, context: contextAtOpen }];
+    if (persistComments(next)) {
+        resetFeedbackEditor();
+        feedbackStatus.textContent = '코멘트를 저장했어요.';
+        renderComments();
+    }
+});
+// Encode table delimiters, HTML and newlines so free text cannot alter the schema.
+function cell(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/\\/g, '&#92;').replace(/\|/g, '&#124;').replace(/\r?\n/g, '<br>');
+}
+function issueBody(items) {
+    return '<!-- kidpet-feedback v1 -->\n\n' + items.map(({id, type, text, context}) => {
+        const fields = [['id', id], ['종류', type], ['화면', context.screen], ['문장 ID', context.ids],
+            ['단계', context.stage], ['기기', context.device], ['버전', context.version], ['시각', context.time], ['내용', text]];
+        return '| 항목 | 값 |\n|---|---|\n' + fields.map(([key, value]) => '| ' + key + ' | ' + cell(value) + ' |').join('\n');
+    }).join('\n\n');
+}
+async function sendComments(items, copiedManually = false) {
+    if (!items.length || sending) return;
+    const body = issueBody(items);
+    const url = new URL(issueEndpoint);
+    url.search = new URLSearchParams({ title: 'KidPet 코멘트 (' + items.length + '개)', labels: 'feedback', body }).toString();
+    const long = url.href.length > 7000;
+    // Ask for clipboard access while the click still grants user activation.
+    const copying = long && !copiedManually ? navigator.clipboard?.writeText(body).then(() => true, () => false) : null;
+    // Open synchronously from the user's click; navigation follows clipboard success.
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) { feedbackStatus.textContent = '새 탭을 허용한 뒤 다시 적용해 주세요.'; return; }
+    tab.opener = null;
+    sending = true;
+    renderComments();
+    try {
+        if (long) {
+            if (!copiedManually && !await copying) {
+                tab.close();
+                feedbackCopy.value = body;
+                feedbackCopy.hidden = false;
+                manualItems = items;
+                byId('feedback-manual').hidden = false;
+                feedbackStatus.textContent = '자동 복사에 실패했어요. 아래 본문을 복사하고 복사한 본문으로 열기를 눌러 주세요.';
+                return;
+            }
+            url.searchParams.set('body', '복사한 코멘트 본문을 여기에 붙여넣어 주세요.');
+        }
+        tab.location.href = url.href;
+        const ids = new Set(items.map(comment => comment.id));
+        if (persistComments(comments.map(comment => ids.has(comment.id) ? { ...comment, sentAt: Date.now() } : comment))) {
+            feedbackStatus.textContent = long ? '본문을 복사했어요. GitHub 작성 화면에 붙여넣고 Submit을 눌러 주세요.' : 'GitHub 작성 화면을 열었어요. Submit을 눌러 등록해 주세요.';
+        }
+    } finally {
+        sending = false;
+        renderComments();
+    }
+}
+byId('feedback-manual').addEventListener('click', () => sendComments(manualItems, true));
+byId('feedback-apply').addEventListener('click', () => sendComments(comments.filter(comment => !comment.sentAt)));
+byId('feedback-close').addEventListener('click', () => feedbackDialog.close());
+loadComments();
+renderComments();
 </script>
 <script src="kidpet.js"></script>
 </body>
