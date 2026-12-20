@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f3e9d7">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>KidPet</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root {
+    color-scheme: light;
+    --paper: #f3e9d7;
+    --ink: #34434f;
+    --scale: 1;
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+* { box-sizing: border-box; touch-action: none; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { display: flex; justify-content: center; }
+#app {
+    width: min(100%, 520px);
+    padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    height: 100%;
+}
+header, footer {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 20px;
+    font-size: 12px;
+}
+header strong { font-size: 17px; letter-spacing: .04em; }
+#status { font-weight: 600; }
+#screen {
+    flex: none;
+    width: calc(240px * var(--scale) + 14px);
+    height: calc(280px * var(--scale) + 14px);
+    max-width: 100%;
+    border: 7px solid var(--ink);
+    border-radius: 20px;
+    background: var(--ink);
+    overflow: hidden;
+    box-shadow: 0 3px 0 #b5a48d;
+}
+#canvas {
+    display: block;
+    width: calc(240px * var(--scale)) !important;
+    height: calc(280px * var(--scale)) !important;
+    border-radius: 12px;
+    background: #fff2d5;
+    image-rendering: pixelated;
+}
+#controls {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+    margin: 3px 0 0;
+}
+button {
+    font: inherit;
+    color: inherit;
+    font-weight: 650;
+    font-size: 13px;
+    line-height: 1.15;
+    min-width: 0;
+    min-height: 44px;
+    border: 1px solid #c9bba3;
+    border-radius: 10px;
+    background: #fffcf4;
+    padding: 3px 4px;
+    cursor: pointer;
+    grid-column: span 2;
+}
+button:active:not(:disabled) { background: #ead9bb; }
+button:disabled { opacity: .46; cursor: default; }
+button[aria-pressed="true"] { background: #d3ead4; border-color: #599d81; }
+#reset { color: #8c482e; }
+#browse-prev, #browse-next { grid-column: span 3; }
+footer { margin-top: auto; color: #655b4c; padding-inline: 3px; }
+footer a { color: inherit; padding: 8px 6px; }
+#browse-status {
+    width: 100%;
+    font-size: 12px;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+[hidden] { display: none !important; }
+/* Two actual framebuffer pixels per CSS dimension when there is room. */
+@media (min-width: 518px) and (min-height: 870px) {
+    :root { --scale: 2; }
+}
+@media (max-width: 340px), (max-height: 570px) {
+    #app, #controls { gap: 2px; }
+    #screen { border-width: 3px; width: calc(240px * var(--scale) + 6px); height: calc(280px * var(--scale) + 6px); }
+    button { font-size: 12px; }
+    footer a { padding: 3px 4px; }
+}
+dialog {
+    max-width: calc(100% - 24px);
+    max-height: calc(100% - 24px);
+    width: 380px;
+    color: var(--ink);
+    background: #fffcf4;
+    border: 1px solid #c9bba3;
+    border-radius: 16px;
+    padding: 16px;
+}
+dialog::backdrop { background: rgb(52 67 79 / 55%); }
+dialog p { font-size: 14px; line-height: 1.5; }
+dialog .actions { display: flex; gap: 8px; }
+dialog .actions button { flex: 1; }
+</style>
+</head>
+<body>
+<main id="app">
+    <header><strong>KidPet</strong><span id="status" role="status" aria-live="polite">저장 불러오는 중…</span></header>
+    <div id="screen"><canvas id="canvas" width="240" height="280" aria-label="KidPet 기기 화면"></canvas></div>
+    <div id="browse-status" hidden role="status"></div>
+    <div id="controls" aria-label="기기 조작">
+        <button data-action="left" id="tilt-left" disabled>◀ 기울이기</button>
+        <button data-action="right" id="tilt-right" disabled>기울이기 ▶</button>
+        <button data-action="shake" id="shake" disabled>흔들기</button>
+        <button id="browse-prev" hidden disabled>◀ 이전</button>
+        <button id="browse-next" hidden disabled>다음 ▶</button>
+        <button data-action="power" disabled>전원 · 짧게</button>
+        <button data-action="power-long" disabled>전원 · 10초</button>
+        <button data-action="hour" disabled>1시간 넘기기</button>
+        <button data-action="day" disabled>하루 넘기기</button>
+        <button id="device-a" aria-pressed="true" disabled>기기 A</button>
+        <button id="device-b" aria-pressed="false" disabled>기기 B</button>
+        <button id="browse" aria-pressed="false" disabled>콘텐츠 둘러보기</button>
+        <button id="reset" disabled>처음부터 하기</button>
+        <button id="sensor" aria-pressed="false" disabled>기울이기 센서 켜기</button>
+    </div>
+    <footer><span>web 0.1.0</span><a href="THIRD_PARTY_NOTICES.txt" id="info">정보</a></footer>
+</main>
+<dialog id="confirm-reset" aria-labelledby="confirm-title">
+    <strong id="confirm-title">처음부터 할까요?</strong>
+    <p id="confirm-message"></p>
+    <div class="actions">
+        <button id="reset-cancel">취소</button>
+        <button id="reset-confirm">처음부터 하기</button>
+    </div>
+</dialog>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const canvas = byId('canvas');
+const status = byId('status');
+const controls = byId('controls');
+const queued = [];
+let ready = false;
+let failed = false;
+let currentDevice = 0;
+let devicePending = false;
+let browsing = false;
+let browsePending = false;
+let sensorEnabled = false;
+let saveTail = Promise.resolve(true);
+let pointerId = null;
+let tiltPress = null;
+let tiltReleaseTimer = null;
+
+function fatal(message, error) {
+    failed = true;
+    status.textContent = message;
+    controls.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    if (error) console.error(error);
+}
+
+function enqueue(name, ...args) {
+    if (ready && !failed) queued.push([name, args]);
+}
+
+function activeDevice() {
+    byId('device-a').setAttribute('aria-pressed', String(currentDevice === 0));
+    byId('device-b').setAttribute('aria-pressed', String(currentDevice === 1));
+}
+
+function updateDeviceControls() {
+    const blocked = browsing || devicePending || browsePending || !ready || failed;
+    for (const id of ['device-a', 'device-b', 'reset']) byId(id).disabled = blocked;
+    byId('browse').disabled = devicePending || browsePending || !ready || failed;
+}
+
+function acknowledgeDevice(index) {
+    currentDevice = index;
+    devicePending = false;
+    activeDevice();
+    updateDeviceControls();
+}
+
+function updateBrowse(text) {
+    browsePending = false;
+    browsing = Boolean(text);
+    byId('browse-status').hidden = !browsing;
+    byId('browse-status').textContent = text;
+    byId('browse').textContent = browsing ? '게임으로 돌아가기' : '콘텐츠 둘러보기';
+    byId('browse').setAttribute('aria-pressed', String(browsing));
+    for (const id of ['tilt-left', 'tilt-right', 'shake']) byId(id).hidden = browsing;
+    for (const id of ['browse-prev', 'browse-next']) byId(id).hidden = !browsing;
+    for (const button of controls.querySelectorAll('[data-action="power"], [data-action="power-long"], [data-action="hour"], [data-action="day"], #reset')) {
+        button.disabled = browsing || !ready || failed;
+    }
+    updateDeviceControls();
+}
+
+window.kidpetSync = function () {
+    saveTail = saveTail.then(() => new Promise(resolve => {
+        status.textContent = '저장 중…';
+        Module.FS.syncfs(false, error => {
+            if (error) {
+                fatal('저장 실패 · 다시 열어 주세요', error);
+                resolve(false);
+            } else {
+                status.textContent = '저장됨';
+                resolve(true);
+            }
+        });
+    }));
+    return saveTail;
+};
+
+async function frame() {
+    if (failed) return;
+    try {
+        // Never enter wasm from a browser event during an asyncified storage write.
+        const commands = queued.splice(0);
+        for (const [name, args] of commands) Module['_' + name](...args);
+        await Module.ccall('web_tick', null, [], [], { async: true });
+        if (!ready && !failed) {
+            ready = true;
+            controls.querySelectorAll('button').forEach(button => { button.disabled = false; });
+            updateBrowse('');
+            status.textContent = '저장됨';
+        }
+        requestAnimationFrame(frame);
+    } catch (error) {
+        fatal('기기를 다시 열어 주세요', error);
+    }
+}
+
+var Module = {
+    canvas,
+    preRun: [function () {
+        Module.addRunDependency('kidpet-storage');
+        Module.FS.mkdir('/saves');
+        Module.FS.mount(Module.IDBFS, {}, '/saves');
+        Module.FS.syncfs(true, error => {
+            if (error) {
+                fatal('저장 불러오기 실패', error);
+                return;
+            }
+            if (navigator.storage && navigator.storage.persist) {
+                navigator.storage.persist().catch(() => {});
+            }
+            Module.removeRunDependency('kidpet-storage');
+        });
+    }],
+    kidpetStarted(ok) {
+        if (ok) requestAnimationFrame(frame);
+        else fatal('기기를 시작하지 못했어요');
+    },
+    // The simulator uses stderr for its normal audible-feedback marker.
+    printErr(text) {
+        if (text === 'buzzer') console.info(text);
+        else console.error(text);
+    },
+    onAbort(reason) { fatal('기기를 다시 열어 주세요', reason); },
+    kidpetBrowseStatus: updateBrowse,
+    kidpetDeviceStatus: acknowledgeDevice
+};
+
+const commands = { left: 0, right: 1, shake: 2, power: 8, 'power-long': 9, hour: 5, day: 6 };
+for (const button of controls.querySelectorAll('[data-action]')) {
+    const action = button.dataset.action;
+    if (action === 'left' || action === 'right') {
+        button.addEventListener('pointerdown', event => {
+            event.preventDefault();
+            if (tiltPress !== null) return;
+            clearTimeout(tiltReleaseTimer);
+            tiltPress = { id: event.pointerId, time: performance.now() };
+            try { button.setPointerCapture(event.pointerId); } catch { /* Synthetic pointer events cannot be captured. */ }
+            enqueue('web_input', commands[action]);
+        });
+        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+            button.addEventListener(type, event => {
+                if (!tiltPress || tiltPress.id !== event.pointerId) return;
+                const delay = Math.max(0, 250 - (performance.now() - tiltPress.time));
+                tiltPress = null;
+                tiltReleaseTimer = setTimeout(() => enqueue('web_input', 7), delay);
+            });
+        }
+    } else {
+        button.addEventListener('click', () => enqueue('web_input', commands[action]));
+    }
+}
+for (const [id, selected] of [['device-a', 0], ['device-b', 1]]) {
+    byId(id).addEventListener('click', () => {
+        if (currentDevice === selected || browsing || devicePending || browsePending) return;
+        devicePending = true;
+        updateDeviceControls();
+        enqueue('web_select_device', selected);
+    });
+}
+byId('browse').addEventListener('click', () => {
+    browsePending = true;
+    updateDeviceControls();
+    enqueue('web_browse');
+});
+byId('browse-prev').addEventListener('click', () => enqueue('web_browse_step', -1));
+byId('browse-next').addEventListener('click', () => enqueue('web_browse_step', 1));
+
+const resetDialog = byId('confirm-reset');
+byId('reset').addEventListener('click', () => {
+    byId('confirm-message').textContent = '기기 ' + (currentDevice === 0 ? 'A' : 'B') + '의 기록이 모두 지워져요.';
+    resetDialog.showModal();
+});
+byId('reset-cancel').addEventListener('click', () => resetDialog.close());
+byId('reset-confirm').addEventListener('click', () => {
+    resetDialog.close();
+    enqueue('web_reset');
+});
+
+function canvasPoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.floor((event.clientX - rect.left) * 240 / rect.width);
+    const y = Math.floor((event.clientY - rect.top) * 280 / rect.height);
+    return [Math.max(0, Math.min(239, x)), Math.max(0, Math.min(279, y))];
+}
+canvas.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (pointerId !== null || event.button !== 0) return;
+    pointerId = event.pointerId;
+    try { canvas.setPointerCapture(pointerId); } catch { /* Synthetic pointer events cannot be captured. */ }
+    enqueue('web_pointer', 0, ...canvasPoint(event), performance.now());
+}, true);
+for (const [type, phase] of [['pointermove', 1], ['pointerup', 2], ['pointercancel', 3], ['lostpointercapture', 3]]) {
+    canvas.addEventListener(type, event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.pointerId !== pointerId) return;
+        enqueue('web_pointer', phase, ...canvasPoint(event), performance.now());
+        if (phase !== 1) pointerId = null;
+    }, true);
+}
+for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+    canvas.addEventListener(type, event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, { passive: false, capture: true });
+}
+for (const type of ['contextmenu', 'selectstart', 'dragstart', 'gesturestart', 'gesturechange', 'gestureend', 'dblclick']) {
+    document.addEventListener(type, event => event.preventDefault(), { passive: false, capture: true });
+}
+
+let lastShake = -Infinity;
+let latestTilt = 0;
+function motion(event) {
+    const acceleration = event.accelerationIncludingGravity;
+    if (!acceleration || ![acceleration.x, acceleration.y, acceleration.z].every(Number.isFinite)) return;
+    const { x, y, z } = acceleration;
+    const now = performance.now();
+    const tilt = Math.round(Math.atan2(x, Math.hypot(y, z)) * 180 / Math.PI);
+    // Keep only one pending tilt update if the engine is writing a record.
+    if (Math.abs(tilt - latestTilt) >= 1) {
+        const pending = queued.findIndex(command => command[0] === 'web_tilt');
+        if (pending >= 0) queued.splice(pending, 1);
+        latestTilt = tilt;
+        enqueue('web_tilt', tilt);
+    }
+    const magnitude = Math.hypot(x, y, z) / 9.80665;
+    if (Math.abs(magnitude - 1) > 0.65 && now - lastShake > 700) {
+        lastShake = now;
+        enqueue('web_shake');
+    }
+}
+const sensorButton = byId('sensor');
+function setSensor(enabled) {
+    sensorEnabled = enabled;
+    sensorButton.setAttribute('aria-pressed', String(enabled));
+    sensorButton.textContent = enabled ? '기울이기 센서 끄기' : '기울이기 센서 켜기';
+    if (enabled) window.addEventListener('devicemotion', motion);
+    else {
+        window.removeEventListener('devicemotion', motion);
+        enqueue('web_tilt', 0);
+    }
+}
+sensorButton.addEventListener('click', async () => {
+    if (sensorEnabled) {
+        setSensor(false);
+        return;
+    }
+    try {
+        if (!window.DeviceMotionEvent) throw new Error('unsupported');
+        if (typeof DeviceMotionEvent.requestPermission === 'function') {
+            if (await DeviceMotionEvent.requestPermission() !== 'granted') throw new Error('denied');
+        }
+        setSensor(true);
+    } catch {
+        sensorButton.textContent = '센서 사용 불가 · 버튼으로 조작';
+    }
+});
+</script>
+<script src="kidpet.js"></script>
+</body>
+</html>
