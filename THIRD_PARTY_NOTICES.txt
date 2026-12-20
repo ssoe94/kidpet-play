@@ -1,4 +1,4 @@
-KidPet web 0.1.1
+KidPet web 0.1.2
 KidPet application code and original illustrations (including the director’s kitten artwork): All rights reserved.
 
 
